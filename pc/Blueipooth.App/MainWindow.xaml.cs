@@ -74,7 +74,7 @@ public partial class MainWindow : Window
     private bool _uiInitialized;
     private int _bleListDirty;
     private int _mediaTickCounter;
-    private readonly PcMediaSessionHelper _pcMediaHelper = new();
+    private PcMediaSessionHelper _pcMediaHelper => _coordinator.PcMedia;
     private string _displayedThumbTrackKey = "";
     private string _selectedMediaSource = "phone"; // "phone" | "pc"
     private bool _userManuallySelectedMediaSource;
@@ -125,13 +125,23 @@ public partial class MainWindow : Window
         return br;
     }
 
+    private readonly bool _startMinimized;
+
     public MainWindow()
     {
         InitializeComponent();
+        _startMinimized = Array.Exists(
+            Environment.GetCommandLineArgs(),
+            arg => string.Equals(arg, "--minimized", StringComparison.OrdinalIgnoreCase));
+        if (_startMinimized)
+        {
+            ShowInTaskbar = false;
+            WindowState = WindowState.Minimized;
+        }
+
         LstBleDevices.ItemsSource = _bleViewItems;
         LoadAndApplySettings();
         SetupSystemTray();
-        _pcMediaHelper.Start();
         RefreshInstallCacheInBackground();
 
         _coordinator.LogAdded += line => _pendingUiLogs.Enqueue(line);
@@ -203,6 +213,16 @@ public partial class MainWindow : Window
 
         RbCloseTray.IsChecked = _settings.CloseBehavior == WindowCloseBehavior.MinimizeToTray;
         RbCloseExit.IsChecked = _settings.CloseBehavior == WindowCloseBehavior.ExitApplication;
+
+        bool startupEnabled = WindowsStartupService.IsEnabled();
+        _settings.StartWithWindows = startupEnabled;
+        ChkStartWithWindows.IsChecked = startupEnabled;
+        ChkStartMinimizedToTray.IsChecked = _settings.StartMinimizedToTray;
+        ChkStartMinimizedToTray.IsEnabled = startupEnabled;
+        if (startupEnabled)
+        {
+            WindowsStartupService.SetEnabled(true, _settings.StartMinimizedToTray);
+        }
     }
 
     private void ApplyTheme(AppThemeMode theme)
@@ -268,6 +288,11 @@ public partial class MainWindow : Window
     private async void OnMainWindowLoaded(object sender, RoutedEventArgs e)
     {
         _uiInitialized = true;
+        if (_startMinimized)
+        {
+            Hide();
+            ShowInTaskbar = true;
+        }
         RenderQrCode();
         RefreshUiState();
         _uiRefreshTimer.Start();
@@ -380,6 +405,7 @@ public partial class MainWindow : Window
 
     private void RestoreFromTray()
     {
+        ShowInTaskbar = true;
         Show();
         WindowState = WindowState.Normal;
         Activate();
@@ -388,7 +414,7 @@ public partial class MainWindow : Window
     private void RenderQrCode()
     {
         var payload = _coordinator.GetPairingQrPayload();
-        string uri = payload.ToUri();
+        string uri = payload.ToUnifiedHttpUri(_coordinator.WebBridge.GetHttpBaseUrl(), _coordinator.WebBridge.AccessToken);
 
         using var generator = new QRCodeGenerator();
         using QRCodeData data = generator.CreateQrCode(uri, QRCodeGenerator.ECCLevel.M);
@@ -430,20 +456,33 @@ public partial class MainWindow : Window
             : "Bật Card Bluetooth Ảo";
 
         var phone = _coordinator.LanServer.CurrentPhone;
+        var bridge = _coordinator.WebBridge;
+        bool hasIphone = bridge.ClientCount > 0;
         BtnPauseConnection.Content = _coordinator.IsConnectionPaused ? "Tiếp tục kết nối" : "Tạm ngừng kết nối";
+        DotQrMode.Fill = _coordinator.IsConnectionPaused ? BrushSoftAmber : BrushSageGreen;
+        TxtQrModeBadge.Text = _coordinator.IsConnectionPaused ? "Đang tạm ngừng" : "Android & iPhone";
         if (phone is not null)
         {
             string transport = phone.IsUsbLink ? "Cáp USB (~1ms)" : $"Wi-Fi/LAN ({phone.RttMs:0.0} ms)";
-            TxtPhoneStatus.Text = $"Đã kết nối với {phone.DeviceName}";
+            TxtPhoneStatus.Text = hasIphone
+                ? $"Đã nối {phone.DeviceName} + iPhone"
+                : $"Đã kết nối với {phone.DeviceName}";
             TxtPhoneStatus.Foreground = BrushSageGreen;
-            TxtCandidateIps.Text = $"IP: {phone.RemoteIp} • {transport}";
+            TxtCandidateIps.Text = hasIphone
+                ? $"{phone.RemoteIp} ({transport}) • iPhone: {bridge.ListeningClientCount} nghe, {bridge.MicClientCount} mic"
+                : $"IP: {phone.RemoteIp} • {transport}";
 
             DotTopConn.Fill = BrushSageGreen;
-            TxtTopConnBadge.Text = $"Đã nối: {phone.DeviceName}";
+            TxtTopConnBadge.Text = hasIphone
+                ? $"Đã nối: {phone.DeviceName} + iPhone ({bridge.ClientCount})"
+                : $"Đã nối: {phone.DeviceName}";
 
-            TxtQrRouteChannel.Text = _coordinator.CurrentAudioMode == "NativeA2dp"
+            string androidRoute = _coordinator.CurrentAudioMode == "NativeA2dp"
                 ? (attached ? "Kênh Bluetooth Ảo (Windows A2DP)" : "Kênh Bluetooth Ảo (Chưa bật Adapter)")
                 : $"Kênh IP trực tiếp ({(phone.IsUsbLink ? "Cáp USB" : "Wi-Fi/LAN")})";
+            TxtQrRouteChannel.Text = bridge.ListeningClientCount > 0
+                ? $"{androidRoute} + iPhone Safari"
+                : androidRoute;
 
             var ds = _coordinator.LatestPhoneStatus;
             string? btConnectedList = ds?.ConnectedBtDevices?.Trim();
@@ -508,17 +547,46 @@ public partial class MainWindow : Window
                 TxtMediaCardLatency.Foreground = BrushPeriwinkle;
             }
         }
+        else if (hasIphone)
+        {
+            TxtPhoneStatus.Text = "Đã kết nối iPhone (Safari Web App)";
+            TxtPhoneStatus.Foreground = BrushSageGreen;
+            TxtCandidateIps.Text = $"{bridge.ClientCount} kết nối • {bridge.ListeningClientCount} đang nghe • {bridge.MicClientCount} mic";
+
+            DotTopConn.Fill = BrushSageGreen;
+            TxtTopConnBadge.Text = $"iPhone Safari ({bridge.ClientCount})";
+
+            TxtQrRouteChannel.Text = bridge.ListeningClientCount > 0
+                ? "Kênh iPhone Safari (WebSocket 48kHz Stereo)"
+                : "iPhone đã mở trang — chờ bấm Nghe";
+            TxtQrAudioLatency.Text = bridge.MicClientCount > 0
+                ? "Mic iPhone đang gửi vào VB-CABLE"
+                : "Độ trễ đệm điều chỉnh trực tiếp trên Safari";
+            TxtPhoneBattery.Text = "Web App";
+            TxtPhoneBtState.Text = "Qua Safari";
+            TxtPhoneBtState.Foreground = BrushPeriwinkle;
+            TxtConnectedBtNames.Text = "Tai nghe nối với iPhone";
+            TxtConnectedBtNames.Foreground = BrushMutedSlate;
+            TxtPhoneMediaNow.Text = "Điều khiển media PC từ Safari";
+
+            TxtAudioLatency.Text = bridge.ListeningClientCount > 0 ? "iPhone đang nghe" : "iPhone sẵn sàng";
+            TxtAudioLatency.Foreground = BrushSageGreen;
+            TxtMediaCardLatency.Text = "Web";
+            TxtMediaCardLatency.Foreground = BrushPeriwinkle;
+        }
         else
         {
             TxtPhoneStatus.Text = _coordinator.IsConnectionPaused
                 ? "Đang tạm ngừng kết nối"
-                : "Mở Blueipooth trên điện thoại rồi quét mã";
+                : "Quét mã bằng iPhone hoặc app Blueipooth Android";
             TxtPhoneStatus.Foreground = _coordinator.IsConnectionPaused
                 ? BrushPeriwinkle
                 : BrushSoftAmber;
             TxtCandidateIps.Text = _coordinator.IsConnectionPaused
                 ? "Bấm Tiếp tục kết nối để cho phép điện thoại kết nối lại."
-                : "IP PC: " + string.Join(" • ", NetworkDiscoveryService.GetLocalCandidates().Select(c => c.IpAddress));
+                : (bridge.IsRunning
+                    ? bridge.GetPhoneUrl()
+                    : "IP PC: " + string.Join(" • ", NetworkDiscoveryService.GetLocalCandidates().Select(c => c.IpAddress)));
 
             DotTopConn.Fill = BrushSoftAmber;
             TxtTopConnBadge.Text = _coordinator.IsConnectionPaused ? "Đang tạm ngừng" : "Chờ kết nối điện thoại";
@@ -820,7 +888,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnRefreshQrClick(object sender, RoutedEventArgs e) => RenderQrCode();
+    private void OnRefreshQrClick(object sender, RoutedEventArgs e)
+    {
+        RenderQrCode();
+        RefreshUiState();
+    }
 
     private void OnToggleConnectionPauseClick(object sender, RoutedEventArgs e)
     {
@@ -871,23 +943,35 @@ public partial class MainWindow : Window
 
     private void OnMinimizeToTrayClick(object sender, RoutedEventArgs e) => Hide();
 
-    // --- Settings Popup Handlers ---
-    private void OnOpenSettingsClick(object sender, RoutedEventArgs e)
+    // --- Modal Popup Helpers (Settings & QR Help) ---
+    private static void OpenModalOverlay(UIElement overlay, ScaleTransform scaleTransform)
     {
-        SettingsOverlay.Visibility = Visibility.Visible;
-        SettingsOverlay.Opacity = 0;
-        SettingsModalScale.ScaleX = 0.94;
-        SettingsModalScale.ScaleY = 0.94;
+        overlay.Visibility = Visibility.Visible;
+        overlay.Opacity = 0;
+        scaleTransform.ScaleX = 0.94;
+        scaleTransform.ScaleY = 0.94;
 
         var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160));
         var scale = new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(160))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
-        SettingsOverlay.BeginAnimation(OpacityProperty, fade);
-        SettingsModalScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
-        SettingsModalScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
+        overlay.BeginAnimation(OpacityProperty, fade);
+        scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
+        scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
     }
+
+    private void OnOpenQrHelpClick(object sender, RoutedEventArgs e) =>
+        OpenModalOverlay(QrHelpOverlay, QrHelpModalScale);
+
+    private void OnCloseQrHelpClick(object sender, RoutedEventArgs e) =>
+        QrHelpOverlay.Visibility = Visibility.Collapsed;
+
+    private void OnQrHelpBackdropMouseDown(object sender, MouseButtonEventArgs e) =>
+        QrHelpOverlay.Visibility = Visibility.Collapsed;
+
+    private void OnOpenSettingsClick(object sender, RoutedEventArgs e) =>
+        OpenModalOverlay(SettingsOverlay, SettingsModalScale);
 
     private void OnCloseSettingsClick(object sender, RoutedEventArgs e) =>
         SettingsOverlay.Visibility = Visibility.Collapsed;
@@ -912,6 +996,14 @@ public partial class MainWindow : Window
         _settings.CloseBehavior = RbCloseExit.IsChecked == true
             ? WindowCloseBehavior.ExitApplication
             : WindowCloseBehavior.MinimizeToTray;
+        _settings.StartWithWindows = ChkStartWithWindows.IsChecked == true;
+        _settings.StartMinimizedToTray = ChkStartMinimizedToTray.IsChecked == true;
+        ChkStartMinimizedToTray.IsEnabled = _settings.StartWithWindows;
+
+        if (!WindowsStartupService.SetEnabled(_settings.StartWithWindows, _settings.StartMinimizedToTray))
+        {
+            TxtLogs.AppendText($"[Warning] Không thể cập nhật tùy chọn khởi động cùng Windows.{Environment.NewLine}");
+        }
 
         ApplyTheme(_settings.Theme);
         _settings.Save();
@@ -948,7 +1040,6 @@ public partial class MainWindow : Window
             _trayIcon = null;
         }
         await _coordinator.DisposeAsync();
-        _pcMediaHelper.Dispose();
         System.Windows.Application.Current.Shutdown();
     }
 
@@ -1013,13 +1104,23 @@ public partial class MainWindow : Window
             TxtMediaVolumeTarget.Text = "🔊 Phone audio";
             if (phone is null)
             {
-                sourceApp = "Phone";
-                title = "Chưa kết nối điện thoại";
-                artist = "Kết nối điện thoại hoặc chuyển sang tab PC";
+                if (_coordinator.WebBridge.ClientCount > 0)
+                {
+                    sourceApp = "iPhone Safari";
+                    title = "Đã kết nối iPhone (Web App)";
+                    artist = "iOS Safari không đọc được app nhạc khác — xem tab PC";
+                    trackKey = "iphone_safari_connected";
+                }
+                else
+                {
+                    sourceApp = "Phone";
+                    title = "Chưa kết nối điện thoại";
+                    artist = "Kết nối điện thoại hoặc chuyển sang tab PC";
+                    trackKey = "phone_disconnected";
+                }
                 isPlaying = false;
                 posSec = 0;
                 durSec = 0;
-                trackKey = "phone_disconnected";
                 thumbBytes = null;
             }
             else if (hasPhoneMedia && ds is not null)

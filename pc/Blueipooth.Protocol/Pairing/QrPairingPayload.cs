@@ -17,19 +17,31 @@ public sealed record QrPairingPayload(
 {
     public const string Scheme = "blueipooth";
 
-    public string ToUri()
+    public string ToUri() => $"{Scheme}://pair?{BuildQueryString()}";
+
+    public string ToUnifiedHttpUri(string httpBaseUrl, string webToken) =>
+        $"{httpBaseUrl.TrimEnd('/')}/?t={Uri.EscapeDataString(webToken)}&{BuildQueryString()}";
+
+    private string BuildQueryString()
     {
         var nameEnc = Uri.EscapeDataString(PcName);
         var ipsCsv = string.Join(",", CandidateIps);
         var keyB64 = Base64UrlEncode(SessionKeyAes128);
-        return $"{Scheme}://pair?v={Version}&name={nameEnc}&ips={Uri.EscapeDataString(ipsCsv)}&port={ControlPort}&uport={MediaUdpPort}&fp={CertSha256Hex}&key={keyB64}&tok={OneTimeToken}";
+        return $"v={Version}&name={nameEnc}&ips={Uri.EscapeDataString(ipsCsv)}&port={ControlPort}&uport={MediaUdpPort}&fp={CertSha256Hex}&key={keyB64}&tok={OneTimeToken}";
     }
 
     public static QrPairingPayload Parse(string uriString)
     {
-        if (!Uri.TryCreate(uriString, UriKind.Absolute, out var uri) ||
-            !string.Equals(uri.Scheme, Scheme, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase))
+        if (!Uri.TryCreate(uriString, UriKind.Absolute, out var uri))
+        {
+            throw new FormatException("Invalid Blueipooth QR pairing URI.");
+        }
+
+        bool isNativeScheme = string.Equals(uri.Scheme, Scheme, StringComparison.OrdinalIgnoreCase) &&
+                              string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase);
+        bool isWebUnified = string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+        if (!isNativeScheme && !isWebUnified)
         {
             throw new FormatException("Invalid Blueipooth QR pairing URI.");
         }

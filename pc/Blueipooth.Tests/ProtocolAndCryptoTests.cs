@@ -33,6 +33,14 @@ public sealed class ProtocolAndCryptoTests
         Assert.Equal(original.CertSha256Hex, parsed.CertSha256Hex);
         Assert.Equal(original.SessionKeyAes128, parsed.SessionKeyAes128);
         Assert.Equal(original.OneTimeToken, parsed.OneTimeToken);
+
+        string unified = original.ToUnifiedHttpUri("http://192.168.1.25:49560", "abc123token");
+        Assert.StartsWith("http://192.168.1.25:49560/?t=abc123token&", unified);
+        var parsedUnified = QrPairingPayload.Parse(unified);
+        Assert.Equal(original.PcName, parsedUnified.PcName);
+        Assert.Equal(original.CandidateIps, parsedUnified.CandidateIps);
+        Assert.Equal(original.SessionKeyAes128, parsedUnified.SessionKeyAes128);
+        Assert.Equal(original.OneTimeToken, parsedUnified.OneTimeToken);
     }
 
     [Fact]

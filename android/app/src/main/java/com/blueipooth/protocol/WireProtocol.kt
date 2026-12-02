@@ -44,7 +44,9 @@ data class QrPairingInfo(
     companion object {
         fun parse(uriString: String): QrPairingInfo {
             val uri = URI(uriString.trim())
-            require(uri.scheme.equals("blueipooth", ignoreCase = true) && uri.host.equals("pair", ignoreCase = true)) {
+            val isNativeScheme = uri.scheme.equals("blueipooth", ignoreCase = true) && uri.host.equals("pair", ignoreCase = true)
+            val isUnifiedWeb = uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true)
+            require(isNativeScheme || isUnifiedWeb) {
                 "Invalid Blueipooth QR URI"
             }
             val params = mutableMapOf<String, String>()

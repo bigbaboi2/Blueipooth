@@ -60,6 +60,7 @@ public partial class App : System.Windows.Application
                 {
                     if (MainWindow is MainWindow mw)
                     {
+                        mw.ShowInTaskbar = true;
                         mw.Show();
                         mw.WindowState = WindowState.Normal;
                         mw.Activate();

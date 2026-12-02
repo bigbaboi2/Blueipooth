@@ -158,6 +158,23 @@ public sealed class UsbIpAndAudioTests
         Assert.True(gotHciCommandComplete);
     }
 
+    [Fact]
+    public void WasapiOpusAudioEngine_WebMicPcmRaisesPeakAndHandlesFrames()
+    {
+        using var engine = new WasapiOpusAudioEngine();
+        double lastPeak = -1;
+        engine.MicPeakLevelChanged += p => lastPeak = p;
+
+        short[] pcm = new short[960];
+        for (int i = 0; i < pcm.Length; i++)
+        {
+            pcm[i] = (short)(MathF.Sin(2f * MathF.PI * 440f * i / 48000f) * 12000f);
+        }
+
+        engine.PushIncomingWebMicPcm(pcm);
+        Assert.InRange(lastPeak, 0.01, 1.0);
+    }
+
     private static async Task<int> ReadFullAsync(Stream s, byte[] buf)
     {
         int total = 0;

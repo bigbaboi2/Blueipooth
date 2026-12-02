@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using Blueipooth.App.Services.WebBridge;
 using Blueipooth.Audio;
 using Blueipooth.Protocol.Control;
 using Blueipooth.Protocol.Discovery;
@@ -19,6 +20,8 @@ public sealed partial class BlueipoothCoordinator : IAsyncDisposable
     public BlueipoothLanServer LanServer { get; }
     public NetworkDiscoveryService Discovery { get; }
     public WasapiOpusAudioEngine AudioEngine { get; }
+    public IPhoneWebBridgeServer WebBridge { get; }
+    public PcMediaSessionHelper PcMedia { get; } = new();
 
     public string CurrentAudioMode { get; private set; } = "GamingOpus"; // "GamingOpus" | "NativeA2dp"
     public int CurrentJitterBufferMs { get; private set; } = 20;
@@ -44,15 +47,26 @@ public sealed partial class BlueipoothCoordinator : IAsyncDisposable
             LanServer.CertSha256Hex,
             FindRepoToolPath(@".tools\android-sdk\platform-tools\adb.exe"));
         AudioEngine = new WasapiOpusAudioEngine();
+        WebBridge = new IPhoneWebBridgeServer();
 
         WireEvents();
     }
 
     public async Task InitializeAsync()
     {
+        PcMedia.Start();
         LanServer.Start();
         Discovery.Start();
         Log($"LAN/USB Server listening on TLS :{LanServer.ControlPort}, UDP :{LanServer.MediaUdpPort}");
+
+        try
+        {
+            await WebBridge.StartAsync();
+        }
+        catch (Exception ex)
+        {
+            Log($"Không khởi động được Web App cho iPhone (cổng {IPhoneWebBridgeServer.HttpPort}/{IPhoneWebBridgeServer.HttpsPort}): {ex.Message}");
+        }
 
         string? pyExe = FindRepoToolPath(@".tools\python\python.exe");
         string? bumbleMain = FindRepoFilePath(@"pc\bumble-engine\main.py");
@@ -153,7 +167,8 @@ public sealed partial class BlueipoothCoordinator : IAsyncDisposable
     public void SetConnectionPaused(bool paused)
     {
         LanServer.SetConnectionsPaused(paused);
-        Log(paused ? "Phone connection paused from PC." : "Phone connection resumed from PC.");
+        WebBridge.SetPaused(paused);
+        Log(paused ? "Đã tạm ngừng kết nối điện thoại trên PC." : "Đã tiếp tục nhận kết nối điện thoại.");
         StateChanged?.Invoke();
     }
 
@@ -271,18 +286,53 @@ public sealed partial class BlueipoothCoordinator : IAsyncDisposable
 
         LanServer.PhoneMicOpusFrameReceived += (opusBytes, hdr) =>
         {
+            if (WebBridge.MicClientCount > 0) return;
             AudioEngine.PushIncomingPhoneMicOpusPacket(hdr.SequenceNumber, opusBytes.Span);
         };
 
         AudioEngine.EncodedStereoOpusFrameReady += opusBytes =>
         {
+            if (LanServer.CurrentPhone is null) return;
             LanServer.SendPcStereoOpusFrame(opusBytes.Span, gamingDirect: CurrentAudioMode == "GamingOpus");
         };
+
+        PcMedia.SnapshotUpdated += snap => WebBridge.UpdatePcMedia(snap);
+        AudioEngine.Stereo48kPcmChunkReady += WebBridge.BroadcastStereoPcm;
+        WebBridge.Log += msg => Log($"[iPhone] {msg}");
+        WebBridge.ClientsChanged += () =>
+        {
+            UpdateAudioCaptureState();
+            StateChanged?.Invoke();
+        };
+        WebBridge.MicPcmReceived += pcm => AudioEngine.PushIncomingWebMicPcm(pcm);
+        WebBridge.MediaKeyReceived += HandleWebMediaControl;
+    }
+
+    private void HandleWebMediaControl(string key)
+    {
+        if (key.StartsWith("SEEK_TO:", StringComparison.OrdinalIgnoreCase) &&
+            double.TryParse(key.AsSpan(8), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double sec))
+        {
+            PcMedia.SeekToSeconds(sec);
+            return;
+        }
+        if (key.StartsWith("SEEK_REL:", StringComparison.OrdinalIgnoreCase) &&
+            double.TryParse(key.AsSpan(9), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double ms))
+        {
+            PcMedia.SkipBySeconds(ms / 1000.0);
+            return;
+        }
+        EmulateWindowsMediaKey(key);
+        Log($"[iPhone] Phím media: {key}");
     }
 
     private void UpdateAudioCaptureState()
     {
-        bool shouldStreamDirect = LanServer.CurrentPhone is not null && CurrentAudioMode == "GamingOpus";
+        bool androidDirect = LanServer.CurrentPhone is not null && CurrentAudioMode == "GamingOpus";
+        bool androidNativeA2dpActive = LanServer.CurrentPhone is not null
+            && CurrentAudioMode == "NativeA2dp"
+            && AttachedHeadset?.Connected == true;
+        bool shouldStreamDirect = androidDirect || (WebBridge.ListeningClientCount > 0 && !androidNativeA2dpActive);
         if (shouldStreamDirect && !AudioEngine.IsStreamingSpeaker)
         {
             try
@@ -353,6 +403,8 @@ public sealed partial class BlueipoothCoordinator : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         AudioEngine.Dispose();
+        PcMedia.Dispose();
+        await WebBridge.DisposeAsync();
         await UsbipWin2Manager.DetachAllLocalVirtualDevicesAsync();
         await Discovery.DisposeAsync();
         await LanServer.DisposeAsync();

@@ -64,9 +64,16 @@ public sealed class WasapiOpusAudioEngine : IDisposable, IMMNotificationClient
         }
     }
 
-    private float _hpPrevIn;
-    private float _hpPrevOut;
-    private float _gateEnvelope;
+    private readonly MicFilterState _phoneMicFilter = new();
+    private readonly MicFilterState _webMicFilter = new();
+    private readonly object _micRenderLock = new();
+
+    private sealed class MicFilterState
+    {
+        public float HpPrevIn;
+        public float HpPrevOut;
+        public float GateEnvelope;
+    }
 
     // Stateful phase-continuous resampler across WASAPI chunks (eliminates 100Hz chunk-boundary clicks on 44.1kHz devices)
     private int _resampleSrcRate;
@@ -84,6 +91,13 @@ public sealed class WasapiOpusAudioEngine : IDisposable, IMMNotificationClient
     public event Action<ReadOnlyMemory<byte>>? EncodedStereoOpusFrameReady;
     public event Action<double>? SpeakerPeakLevelChanged;
     public event Action<double>? MicPeakLevelChanged;
+
+    public delegate void PcmChunkHandler(ReadOnlySpan<float> interleavedStereo48k);
+
+    /// <summary>Raw 48 kHz interleaved stereo PCM (before Opus), used by the iPhone Safari web bridge.</summary>
+    public event PcmChunkHandler? Stereo48kPcmChunkReady;
+
+    private long _lastCableAttachAttemptMs = long.MinValue / 2;
 
     public WasapiOpusAudioEngine()
     {
@@ -328,7 +342,7 @@ public sealed class WasapiOpusAudioEngine : IDisposable, IMMNotificationClient
 
             if (decodedSamples <= 0) break;
 
-            ApplyMicProcessing(pcmMono[..decodedSamples]);
+            ApplyMicProcessing(pcmMono[..decodedSamples], _phoneMicFilter);
 
             // Compute RMS peak for UI meter
             double sumSq = 0;
@@ -341,11 +355,14 @@ public sealed class WasapiOpusAudioEngine : IDisposable, IMMNotificationClient
             MicPeakLevelChanged?.Invoke(rms);
 
             // Feed Virtual Audio Cable ("CABLE Input") if installed so Discord/Zoom can pick it directly
-            if (_virtualMicWaveBuffer is not null)
+            lock (_micRenderLock)
             {
-                byte[] pcmBytes = new byte[decodedSamples * 2];
-                Buffer.BlockCopy(pcmMono[..decodedSamples].ToArray(), 0, pcmBytes, 0, pcmBytes.Length);
-                _virtualMicWaveBuffer.AddSamples(pcmBytes, 0, pcmBytes.Length);
+                if (_virtualMicWaveBuffer is not null)
+                {
+                    byte[] pcmBytes = new byte[decodedSamples * 2];
+                    Buffer.BlockCopy(pcmMono[..decodedSamples].ToArray(), 0, pcmBytes, 0, pcmBytes.Length);
+                    _virtualMicWaveBuffer.AddSamples(pcmBytes, 0, pcmBytes.Length);
+                }
             }
 
             if (_micJitterBuffer.CurrentDepth < 2) break;
@@ -353,9 +370,55 @@ public sealed class WasapiOpusAudioEngine : IDisposable, IMMNotificationClient
     }
 
     /// <summary>
+    /// Raw 48 kHz mono PCM16 from the iPhone Safari web app -> noise filter -> VB-CABLE virtual mic.
+    /// </summary>
+    public void PushIncomingWebMicPcm(ReadOnlySpan<short> pcmMono48k)
+    {
+        if (_disposed || pcmMono48k.IsEmpty) return;
+
+        if (_virtualMicWaveBuffer is null)
+        {
+            long now = Environment.TickCount64;
+            if (now - _lastCableAttachAttemptMs > 3000)
+            {
+                _lastCableAttachAttemptMs = now;
+                lock (_captureLock)
+                {
+                    TryAttachVirtualMicCableEndpoint();
+                }
+            }
+        }
+
+        short[] work = pcmMono48k.ToArray();
+        double sumSq = 0;
+        for (int offset = 0; offset < work.Length; offset += SamplesPerChannelPerFrame)
+        {
+            int len = Math.Min(SamplesPerChannelPerFrame, work.Length - offset);
+            Span<short> slice = work.AsSpan(offset, len);
+            ApplyMicProcessing(slice, _webMicFilter);
+            foreach (short s in slice)
+            {
+                double norm = s / 32768.0;
+                sumSq += norm * norm;
+            }
+        }
+        MicPeakLevelChanged?.Invoke(Math.Min(1.0, Math.Sqrt(sumSq / work.Length) * 3.0));
+
+        lock (_micRenderLock)
+        {
+            if (_virtualMicWaveBuffer is not null)
+            {
+                byte[] pcmBytes = new byte[work.Length * 2];
+                Buffer.BlockCopy(work, 0, pcmBytes, 0, pcmBytes.Length);
+                _virtualMicWaveBuffer.AddSamples(pcmBytes, 0, pcmBytes.Length);
+            }
+        }
+    }
+
+    /// <summary>
     /// Standalone helper used by both live capture and automated roundtrip tests.
     /// </summary>
-    private void ApplyMicProcessing(Span<short> pcmMono)
+    private void ApplyMicProcessing(Span<short> pcmMono, MicFilterState state)
     {
         // 1-pole High-Pass Filter (~100Hz @ 48kHz) removes wind, AC hum, and desk thumps
         const float hpAlpha = 0.987f;
@@ -370,9 +433,9 @@ public sealed class WasapiOpusAudioEngine : IDisposable, IMMNotificationClient
             float x = pcmMono[i] / 32768f;
             if (IsMicNoiseFilterEnabled)
             {
-                float y = hpAlpha * (_hpPrevOut + x - _hpPrevIn);
-                _hpPrevIn = x;
-                _hpPrevOut = y;
+                float y = hpAlpha * (state.HpPrevOut + x - state.HpPrevIn);
+                state.HpPrevIn = x;
+                state.HpPrevOut = y;
                 filtered[i] = y;
                 float abs = MathF.Abs(y);
                 if (abs > framePeak) framePeak = abs;
@@ -386,15 +449,15 @@ public sealed class WasapiOpusAudioEngine : IDisposable, IMMNotificationClient
         if (IsMicNoiseFilterEnabled)
         {
             float targetGate = framePeak >= gateThreshold ? 1.0f : 0.0f;
-            float coeff = targetGate > _gateEnvelope ? 0.35f : 0.08f; // Fast attack, smooth release
-            _gateEnvelope += (targetGate - _gateEnvelope) * coeff;
+            float coeff = targetGate > state.GateEnvelope ? 0.35f : 0.08f; // Fast attack, smooth release
+            state.GateEnvelope += (targetGate - state.GateEnvelope) * coeff;
         }
         else
         {
-            _gateEnvelope = 1.0f;
+            state.GateEnvelope = 1.0f;
         }
 
-        float gain = MicGainBoost * _gateEnvelope;
+        float gain = MicGainBoost * state.GateEnvelope;
         for (int i = 0; i < pcmMono.Length; i++)
         {
             float boosted = MathF.Tanh(filtered[i] * gain); // Soft limiter prevents clipping!
@@ -427,6 +490,7 @@ public sealed class WasapiOpusAudioEngine : IDisposable, IMMNotificationClient
 
     private void ProcessStereo48kChunk(ReadOnlySpan<float> converted)
     {
+        Stereo48kPcmChunkReady?.Invoke(converted);
 
         // Compute speaker meter RMS
         double sumSq = 0;
@@ -598,6 +662,7 @@ public sealed class WasapiOpusAudioEngine : IDisposable, IMMNotificationClient
 
     private void TryAttachVirtualMicCableEndpoint()
     {
+        if (_virtualMicWaveBuffer is not null) return;
         try
         {
             using var enumerator = new MMDeviceEnumerator();

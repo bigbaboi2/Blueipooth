@@ -23,6 +23,20 @@ class WireProtocolTest {
     }
 
     @Test
+    fun parseQrUri_acceptsUnifiedHttpUrlForIphoneAndAndroid() {
+        val uri = "http://192.168.1.203:49560/?t=webtok123&v=1&name=Viet-PC&ips=192.168.1.203&port=49550&uport=49551&fp=AABBCCDD&key=AAAAAAAAAAAAAAAAAAAAAA&tok=11223344"
+        val info = QrPairingInfo.parse(uri)
+        assertEquals(1, info.version)
+        assertEquals("Viet-PC", info.pcName)
+        assertEquals(listOf("192.168.1.203"), info.candidateIps)
+        assertEquals(49550, info.controlPort)
+        assertEquals(49551, info.mediaUdpPort)
+        assertEquals("AABBCCDD", info.certSha256Hex)
+        assertEquals(16, info.sessionKeyAes128.size)
+        assertEquals("11223344", info.oneTimeToken)
+    }
+
+    @Test
     fun mediaFrameCipher_encryptsInDotNetLayoutAndRejectsTamper() {
         val key = ByteArray(16) { (it + 1).toByte() }
         val cipher = MediaFrameCipher(key)

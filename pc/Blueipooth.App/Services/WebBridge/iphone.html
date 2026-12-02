@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Blueipooth">
+<meta name="theme-color" content="#0E1118">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Blueipooth • iPhone</title>
+<script>
+  // Unified QR also carries Android pairing params; keep only ?t=... for manifest & cleaner Safari URL.
+  (function () {
+    const t = new URLSearchParams(location.search).get('t') || '';
+    const clean = t ? '/?t=' + encodeURIComponent(t) : '/';
+    if (location.search.includes('&')) {
+      try { history.replaceState(null, '', clean); } catch (e) {}
+    }
+    document.write('<link rel="manifest" href="/manifest.webmanifest' + (t ? '?t=' + encodeURIComponent(t) : '') + '">');
+  })();
+</script>
+<style>
+  :root { --bg:#0E1118; --card:rgba(27,33,48,.74); --sub:rgba(37,45,64,.68); --bd:rgba(255,255,255,.14); --tx:#EEF2FA; --mu:#98A3B8; --ac:#A8C7FA; --ok:#86EFAC; --warn:#FCD34D; --bad:#FCA5A5; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--tx); font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+         padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 20px); }
+  h1 { font-size:22px; margin:2px 0 2px; }
+  .muted { color:var(--mu); font-size:13px; }
+  .card { background:var(--card); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px);
+          border:1px solid var(--bd); border-radius:18px; padding:16px; margin-top:14px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:6px 0; font-size:14px; }
+  .row b { font-weight:600; }
+  button, a.btn { appearance:none; border:1px solid rgba(255,255,255,.16); border-radius:14px; padding:14px 16px; font-size:16px; font-weight:600; color:#0F172A;
+                  background:var(--ac); width:100%; display:block; text-align:center; text-decoration:none; margin-top:10px; }
+  button.secondary, a.btn.secondary { background:rgba(255,255,255,.10); color:var(--tx); border-color:var(--bd); }
+  button.danger { background:#DC2626; color:#EEF2FA; border-color:rgba(255,255,255,.16); }
+  button:disabled { opacity:.45; }
+  .media { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
+  .media button { padding:12px 0; font-size:20px; margin-top:0; background:rgba(255,255,255,.10); color:var(--tx); border:1px solid var(--bd); }
+  .meter { height:8px; border-radius:6px; background:rgba(255,255,255,.08); overflow:hidden; margin-top:8px; }
+  .meter > div { height:100%; width:0; background:var(--ok); transition:width .08s linear; }
+  input[type=range] { width:100%; accent-color:var(--ac); }
+  ol { padding-left:20px; margin:8px 0; font-size:14px; }
+  ol li { margin:4px 0; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--mu); margin-right:6px; }
+  .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.bad { background:var(--bad); }
+  .np { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+  .np img { width:46px; height:46px; border-radius:10px; object-fit:cover; background:var(--sub); flex-shrink:0; }
+  .np .meta { min-width:0; flex:1; }
+  .np .title { font-weight:600; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .np .sub { color:var(--mu); font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+  <h1>Blueipooth • iPhone</h1>
+  <div class="muted">Loa &amp; mic không dây cho PC <b>{{PC_NAME}}</b> qua Wi-Fi</div>
+
+  <div class="card">
+    <div class="row"><span><span id="dot" class="dot"></span><span id="connText">Chưa kết nối</span></span><b id="rttText">--</b></div>
+    <div class="row"><span class="muted">Đệm phát</span><b id="bufText">--</b></div>
+    <div class="row"><span class="muted">Ngắt quãng</span><b id="underText">0</b></div>
+    <div class="meter"><div id="meter"></div></div>
+    <button id="btnListen">▶︎ Nghe âm thanh từ PC</button>
+    <div style="margin-top:14px">
+      <div class="row"><span class="muted">Độ trễ đệm (ít = nhanh, nhiều = mượt)</span><b id="jbText">60 ms</b></div>
+      <input id="jb" type="range" min="30" max="250" step="10" value="60">
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="muted" style="margin-bottom:8px">Đang phát trên PC</div>
+    <div class="np">
+      <img id="npArt" src="/icon.png" alt="">
+      <div class="meta">
+        <div id="npTitle" class="title">Chưa có media đang phát</div>
+        <div id="npSub" class="sub">Mở nhạc hoặc trình duyệt trên PC</div>
+      </div>
+    </div>
+    <div class="media">
+      <button data-key="PREV">⏮</button>
+      <button data-key="PLAY_PAUSE">⏯</button>
+      <button data-key="NEXT">⏭</button>
+      <button data-key="VOL_DOWN">🔉</button>
+      <button data-key="VOL_UP">🔊</button>
+    </div>
+  </div>
+
+  <div class="card" id="micCard">
+    <div class="row"><b>Micro iPhone → PC</b><span id="micState" class="muted">Tắt</span></div>
+    <div id="micSecure" class="hidden">
+      <div class="meter"><div id="micMeter"></div></div>
+      <button id="btnMic" class="secondary">🎙 Bật mic</button>
+      <div class="muted" style="margin-top:8px">Trên PC chọn <b>CABLE Output (VB-Audio)</b> làm micro trong Discord/Zoom.</div>
+    </div>
+    <div id="micInsecure" class="hidden">
+      <div class="muted">Safari chỉ cho dùng mic qua HTTPS. Làm 1 lần:</div>
+      <ol>
+        <li>Bấm <b>Tải chứng chỉ</b> bên dưới → chọn <b>Cho phép</b>.</li>
+        <li>Vào <b>Cài đặt → Cài đặt chung → VPN &amp; Quản lý thiết bị</b> → bấm hồ sơ <b>Blueipooth Local CA</b> → <b>Cài đặt</b>.</li>
+        <li>Vào <b>Cài đặt → Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng nhận</b> → bật <b>Blueipooth Local CA</b>.</li>
+        <li>Quay lại đây, bấm <b>Mở bản HTTPS</b>.</li>
+      </ol>
+      <a class="btn secondary" href="/ca.cer">1. Tải chứng chỉ</a>
+      <a class="btn" id="lnkHttps" href="#">2. Mở bản HTTPS (có mic)</a>
+    </div>
+  </div>
+
+  <div class="card muted" id="tips">
+    <span id="tipA2HS">• Muốn dùng như app: bấm <b>Chia sẻ ⬆︎ → Thêm vào MH chính</b>.<br></span>
+    • Giữ app mở &amp; màn hình sáng; iOS có thể dừng âm thanh khi khoá máy.<br>
+    • Tai nghe AirPods: khi bật mic, iOS chuyển sang chế độ gọi (mono) — đây là giới hạn của iOS.
+  </div>
+
+<script>
+'use strict';
+const TOKEN = new URLSearchParams(location.search).get('t') || '';
+const HTTPS_PORT = {{HTTPS_PORT}};
+const $ = id => document.getElementById(id);
+
+// ---------- Shared jitter ring (used both in main thread and inside the AudioWorklet) ----------
+class Ring {
+  constructor(cap) { this.cap = cap; this.L = new Float32Array(cap); this.R = new Float32Array(cap); this.w = 0; this.r = 0;
+                     this.target = 2880; this.primed = false; this.underruns = 0; this.peak = 0; }
+  avail() { return this.w - this.r; }
+  push(i16) {
+    const n = i16.length >> 1, cap = this.cap; let pk = 0;
+    for (let i = 0; i < n; i++) {
+      const idx = (this.w + i) % cap, l = i16[2 * i] / 32768, r = i16[2 * i + 1] / 32768;
+      this.L[idx] = l; this.R[idx] = r; const a = l < 0 ? -l : l; if (a > pk) pk = a;
+    }
+    this.w += n; this.peak = Math.max(pk, this.peak * 0.9);
+    if (this.avail() > cap - 2048) this.r = this.w - this.target;
+  }
+  pull(outL, outR, baseStep) {
+    const n = outL.length; let a = this.avail();
+    if (!this.primed) { if (a >= this.target) this.primed = true; else { outL.fill(0); if (outR !== outL) outR.fill(0); return; } }
+    if (a > this.target * 2 + 2400) { this.r = this.w - this.target; a = this.target; }
+    let step = baseStep;
+    if (a > this.target * 1.4) step *= 1.015; else if (a < this.target * 0.6) step *= 0.99;
+    if (a < n * step + 2) { this.primed = false; this.underruns++; outL.fill(0); if (outR !== outL) outR.fill(0); return; }
+    let r = this.r; const cap = this.cap, L = this.L, R = this.R;
+    for (let i = 0; i < n; i++) {
+      const i0 = Math.floor(r), f = r - i0, a0 = i0 % cap, a1 = (i0 + 1) % cap;
+      outL[i] = L[a0] + (L[a1] - L[a0]) * f;
+      if (outR !== outL) outR[i] = R[a0] + (R[a1] - R[a0]) * f;
+      r += step;
+    }
+    this.r = r;
+  }
+}
+
+const WORKLET_SRC = Ring.toString() + `
+class BpPlayer extends AudioWorkletProcessor {
+  constructor(o) { super(); this.ring = new Ring(48000); this.step = o.processorOptions.step; this.ring.target = o.processorOptions.target; this.n = 0;
+    this.port.onmessage = e => { const d = e.data; if (d.pcm) this.ring.push(new Int16Array(d.pcm)); if (d.target) this.ring.target = d.target; if (d.reset) { this.ring.r = this.ring.w; this.ring.primed = false; } }; }
+  process(_i, outputs) { const o = outputs[0]; this.ring.pull(o[0], o[1] || o[0], this.step);
+    if (++this.n % 40 === 0) this.port.postMessage({ buf: this.ring.avail(), under: this.ring.underruns, peak: this.ring.peak }); return true; }
+}
+registerProcessor('bp-player', BpPlayer);
+class BpMic extends AudioWorkletProcessor {
+  process(inputs) { const ch = inputs[0] && inputs[0][0]; if (ch) this.port.postMessage(ch.slice(0)); return true; }
+}
+registerProcessor('bp-mic', BpMic);`;
+
+// ---------- State ----------
+let ctx = null, playerNode = null, scriptRing = null, workletReady = false;
+let ws = null, listening = false, wantWs = false, reconnectTimer = null, pingTimer = null;
+let micStream = null, micSrc = null, micNode = null, micOn = false, micResampler = null, micAccum = new Int16Array(480), micAccumN = 0;
+let wakeLock = null, stats = { buf: 0, under: 0, peak: 0 };
+let targetMs = parseInt(localStorage.getItem('bp-jb') || (window.isSecureContext ? '60' : '80'), 10);
+let pcName = '{{PC_NAME}}', pcMedia = null, pcMediaAt = 0, msHandlersReady = false;
+
+function setConn(state, text) { $('dot').className = 'dot ' + state; $('connText').textContent = text; }
+function targetFrames() { return Math.round(targetMs * 48); }
+
+// ---------- Audio ----------
+async function ensureAudio() {
+  if (!ctx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    try { ctx = new AC({ latencyHint: 'interactive', sampleRate: 48000 }); } catch (e) { ctx = new AC({ latencyHint: 'interactive' }); }
+    if (ctx.audioWorklet && window.isSecureContext) {
+      try {
+        const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+        await ctx.audioWorklet.addModule(url); workletReady = true;
+      } catch (e) { workletReady = false; }
+    }
+  }
+  setAudioSession();
+  if (ctx.state !== 'running') await ctx.resume();
+  // Silent blip unlocks output on older iOS versions.
+  const b = ctx.createBuffer(1, 1, ctx.sampleRate), s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0);
+  if (!playerNode) createPlayer();
+  initMediaSessionHandlers();
+}
+
+function createPlayer() {
+  const step = 48000 / ctx.sampleRate;
+  if (workletReady) {
+    playerNode = new AudioWorkletNode(ctx, 'bp-player', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+                                                         processorOptions: { step, target: targetFrames() } });
+    playerNode.port.onmessage = e => { stats = e.data; };
+  } else {
+    scriptRing = new Ring(48000); scriptRing.target = targetFrames();
+    playerNode = ctx.createScriptProcessor(1024, 0, 2);
+    playerNode.onaudioprocess = e => {
+      const ob = e.outputBuffer; scriptRing.pull(ob.getChannelData(0), ob.getChannelData(1), step);
+      stats = { buf: scriptRing.avail(), under: scriptRing.underruns, peak: scriptRing.peak };
+    };
+  }
+  playerNode.connect(ctx.destination);
+}
+
+function pushPcm(buf) {
+  if (!listening || !playerNode) return;
+  if (workletReady) playerNode.port.postMessage({ pcm: buf }, [buf]);
+  else scriptRing.push(new Int16Array(buf));
+}
+
+function setTarget(ms) {
+  targetMs = ms; localStorage.setItem('bp-jb', String(ms)); $('jbText').textContent = ms + ' ms';
+  if (workletReady && playerNode) playerNode.port.postMessage({ target: targetFrames() });
+  if (scriptRing) scriptRing.target = targetFrames();
+}
+
+function setAudioSession() {
+  try { if (navigator.audioSession) navigator.audioSession.type = micOn ? 'play-and-record' : 'playback'; } catch (e) {}
+}
+
+function getArtUrl(m) {
+  if (m && m.hasSession && m.hasArt) {
+    return location.origin + '/media-art?t=' + encodeURIComponent(TOKEN) + '&k=' + encodeURIComponent(m.artKey || m.title);
+  }
+  return location.origin + '/icon.png';
+}
+
+function initMediaSessionHandlers() {
+  if (msHandlersReady || !('mediaSession' in navigator)) return;
+  msHandlersReady = true;
+  const reg = (act, fn) => { try { navigator.mediaSession.setActionHandler(act, fn); } catch (e) {} };
+  reg('play', async () => {
+    try { if (ctx && ctx.state !== 'running') await ctx.resume(); } catch (e) {}
+    if (!pcMedia || !pcMedia.hasSession || !pcMedia.isPlaying) { connectWs(); send({ type: 'media', key: 'PLAY_PAUSE' }); }
+    updateMediaSession();
+  });
+  reg('pause', () => {
+    if (!pcMedia || !pcMedia.hasSession || pcMedia.isPlaying) { connectWs(); send({ type: 'media', key: 'PLAY_PAUSE' }); }
+    updateMediaSession();
+  });
+  reg('previoustrack', () => { connectWs(); send({ type: 'media', key: 'PREV' }); });
+  reg('nexttrack', () => { connectWs(); send({ type: 'media', key: 'NEXT' }); });
+  reg('seekbackward', d => { connectWs(); send({ type: 'media', key: 'SEEK_REL:' + (-Math.round((d.seekOffset || 10) * 1000)) }); });
+  reg('seekforward', d => { connectWs(); send({ type: 'media', key: 'SEEK_REL:' + Math.round((d.seekOffset || 10) * 1000) }); });
+  reg('seekto', d => {
+    if (typeof d.seekTime === 'number') { connectWs(); send({ type: 'media', key: 'SEEK_TO:' + d.seekTime.toFixed(2) }); }
+  });
+}
+
+function renderPcMedia() {
+  const m = pcMedia;
+  const art = getArtUrl(m);
+  if ($('npArt').dataset.src !== art) { $('npArt').dataset.src = art; $('npArt').src = art; }
+  if (m && m.hasSession) {
+    $('npTitle').textContent = m.title || 'Đang phát';
+    $('npSub').textContent = (m.artist || m.sourceApp || pcName) + (m.isPlaying ? '' : ' • Đã tạm dừng');
+  } else {
+    $('npTitle').textContent = 'Chưa có media đang phát';
+    $('npSub').textContent = pcName ? ('PC: ' + pcName) : 'Mở nhạc hoặc trình duyệt trên PC';
+  }
+  updateMediaSession();
+}
+
+function updateMediaSession() {
+  if (!('mediaSession' in navigator) || !listening) return;
+  const m = pcMedia;
+  const has = m && m.hasSession;
+  const title = has ? m.title : ('Âm thanh từ ' + (pcName || 'PC'));
+  const artist = has ? (m.artist || m.sourceApp || pcName) : 'Blueipooth PC';
+  const album = has ? (m.sourceApp || pcName || 'Blueipooth') : 'Blueipooth';
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title, artist, album,
+      artwork: [{ src: getArtUrl(m), sizes: '512x512' }]
+    });
+    navigator.mediaSession.playbackState = (!has || m.isPlaying) ? 'playing' : 'paused';
+    if (navigator.mediaSession.setPositionState) {
+      if (has && m.dur > 0) {
+        const elapsed = m.isPlaying ? Math.max(0, (performance.now() - pcMediaAt) / 1000) : 0;
+        const pos = Math.min(m.dur, Math.max(0, (m.pos || 0) + elapsed));
+        navigator.mediaSession.setPositionState({ duration: m.dur, playbackRate: m.isPlaying ? 1 : 0, position: pos });
+      } else {
+        navigator.mediaSession.setPositionState(null);
+      }
+    }
+  } catch (e) {}
+}
+
+// ---------- WebSocket ----------
+function connectWs() {
+  wantWs = true;
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+  setConn('warn', 'Đang kết nối PC...');
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?t=' + encodeURIComponent(TOKEN));
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => {
+    setConn('ok', 'Đã kết nối PC');
+    send({ type: 'listen', on: listening });
+    if (micOn) send({ type: 'mic', on: true });
+    clearInterval(pingTimer); pingTimer = setInterval(() => send({ type: 'ping', ts: performance.now() }), 2000);
+  };
+  ws.onmessage = e => {
+    if (typeof e.data !== 'string') { pushPcm(e.data); return; }
+    const m = JSON.parse(e.data);
+    if (m.type === 'pong') $('rttText').textContent = 'RTT ' + (performance.now() - m.ts).toFixed(0) + ' ms';
+    else if (m.type === 'hello') { pcName = m.pc || pcName; setConn('ok', 'Đã kết nối ' + pcName); updateMediaSession(); }
+    else if (m.type === 'media_state') { pcMedia = m; pcMediaAt = performance.now(); renderPcMedia(); }
+  };
+  ws.onclose = () => {
+    clearInterval(pingTimer); $('rttText').textContent = '--';
+    setConn('bad', 'Mất kết nối PC' + (wantWs ? ' — đang thử lại...' : ''));
+    if (wantWs) { clearTimeout(reconnectTimer); reconnectTimer = setTimeout(connectWs, 1500); }
+  };
+}
+function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+// ---------- Listen toggle ----------
+async function toggleListen() {
+  if (!listening) {
+    try { await ensureAudio(); } catch (e) { alert('Không khởi động được âm thanh: ' + e.message); return; }
+    listening = true;
+    if (workletReady) playerNode.port.postMessage({ reset: true });
+    connectWs(); send({ type: 'listen', on: true });
+    updateMediaSession();
+    requestWakeLock();
+  } else {
+    listening = false; send({ type: 'listen', on: false });
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+    if (!micOn) releaseWakeLock();
+  }
+  renderButtons();
+}
+
+// ---------- Microphone (secure context only) ----------
+class Resampler {
+  constructor(inRate, outRate) { this.step = inRate / outRate; this.pos = 0; this.prev = 0; this.same = inRate === outRate; }
+  process(x) {
+    if (this.same) return x;
+    const out = []; let pos = this.pos; const n = x.length;
+    while (pos < n - 1) {
+      let v; if (pos < 0) v = this.prev + (x[0] - this.prev) * (pos + 1);
+      else { const i0 = Math.floor(pos), f = pos - i0; v = x[i0] + (x[i0 + 1] - x[i0]) * f; }
+      out.push(v); pos += this.step;
+    }
+    this.prev = x[n - 1]; this.pos = pos - n; return out;
+  }
+}
+
+async function toggleMic() {
+  if (micOn) { stopMic(); renderButtons(); return; }
+  try {
+    micOn = true; await ensureAudio();
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    if (!workletReady) throw new Error('AudioWorklet không khả dụng');
+    micSrc = ctx.createMediaStreamSource(micStream);
+    micNode = new AudioWorkletNode(ctx, 'bp-mic', { numberOfInputs: 1, numberOfOutputs: 0 });
+    micResampler = new Resampler(ctx.sampleRate, 48000); micAccumN = 0;
+    let micPeak = 0;
+    micNode.port.onmessage = e => {
+      const s = micResampler.process(e.data);
+      for (let i = 0; i < s.length; i++) {
+        let v = s[i]; v = v > 1 ? 1 : v < -1 ? -1 : v;
+        const a = v < 0 ? -v : v; if (a > micPeak) micPeak = a;
+        micAccum[micAccumN++] = v * 32767;
+        if (micAccumN === micAccum.length) {
+          if (ws && ws.readyState === 1 && ws.bufferedAmount < 64000) ws.send(micAccum.slice(0).buffer);
+          micAccumN = 0;
+          $('micMeter').style.width = Math.min(100, micPeak * 140) + '%'; micPeak *= 0.6;
+        }
+      }
+    };
+    micSrc.connect(micNode);
+    connectWs(); send({ type: 'mic', on: true }); setAudioSession(); requestWakeLock();
+  } catch (e) {
+    stopMic(); alert('Không bật được mic: ' + e.message);
+  }
+  renderButtons();
+}
+
+function stopMic() {
+  if (micOn) send({ type: 'mic', on: false });
+  micOn = false;
+  try { micSrc && micSrc.disconnect(); } catch (e) {}
+  try { micNode && micNode.disconnect(); } catch (e) {}
+  if (micStream) micStream.getTracks().forEach(t => t.stop());
+  micStream = micSrc = micNode = null; $('micMeter').style.width = '0';
+  setAudioSession();
+}
+
+// ---------- Wake lock ----------
+async function requestWakeLock() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) {}
+}
+function releaseWakeLock() { try { wakeLock && wakeLock.release(); } catch (e) {} wakeLock = null; }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (ctx && ctx.state !== 'running' && (listening || micOn)) ctx.resume().catch(() => {});
+    if (listening || micOn) { requestWakeLock(); connectWs(); }
+  }
+});
+
+// ---------- UI ----------
+function renderButtons() {
+  const bl = $('btnListen'); bl.textContent = listening ? '■ Dừng nghe' : '▶︎ Nghe âm thanh từ PC'; bl.className = listening ? 'danger' : '';
+  const bm = $('btnMic'); bm.textContent = micOn ? '■ Tắt mic' : '🎙 Bật mic'; bm.className = micOn ? 'danger' : 'secondary';
+  $('micState').textContent = micOn ? 'Đang gửi lên PC' : 'Tắt';
+}
+
+$('btnListen').onclick = toggleListen;
+$('btnMic').onclick = toggleMic;
+$('jb').value = targetMs; setTarget(targetMs);
+$('jb').oninput = e => setTarget(parseInt(e.target.value, 10));
+document.querySelectorAll('.media button').forEach(b => b.onclick = () => { connectWs(); send({ type: 'media', key: b.dataset.key }); });
+
+if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) $('micSecure').classList.remove('hidden');
+else {
+  $('micInsecure').classList.remove('hidden');
+  $('lnkHttps').href = 'https://' + location.hostname + ':' + HTTPS_PORT + '/' + location.search;
+}
+if (navigator.standalone) $('tipA2HS').classList.add('hidden');
+
+setInterval(() => {
+  const ms = stats.buf / 48;
+  $('bufText').textContent = listening ? ms.toFixed(0) + ' ms' : '--';
+  $('underText').textContent = stats.under || 0;
+  $('meter').style.width = listening ? Math.min(100, (stats.peak || 0) * 120) + '%' : '0';
+}, 150);
+
+if (!TOKEN) setConn('bad', 'Thiếu mã truy cập — hãy quét lại QR trên PC'); else connectWs();
+renderButtons();
+</script>
+</body>
+</html>

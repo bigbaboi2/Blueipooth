@@ -12,6 +12,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="app.ico" />
+    <EmbeddedResource Include="Services\WebBridge\iphone.html" LogicalName="Blueipooth.iphone.html" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
     <ProjectReference Include="..\Blueipooth.Protocol\Blueipooth.Protocol.csproj" />
     <ProjectReference Include="..\Blueipooth.UsbIp\Blueipooth.UsbIp.csproj" />

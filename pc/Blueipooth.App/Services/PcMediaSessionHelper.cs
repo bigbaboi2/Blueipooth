@@ -25,6 +25,8 @@ public sealed partial class PcMediaSessionHelper : IDisposable
     private string _cachedTrackKey = "";
     private bool _disposed;
 
+    public event Action<PcMediaSessionSnapshot>? SnapshotUpdated;
+
     public PcMediaSessionSnapshot Latest { get; private set; } = new(
         HasSession: false,
         SourceApp: "Browser",
@@ -161,6 +163,7 @@ public sealed partial class PcMediaSessionHelper : IDisposable
                     SampledAtUtc: DateTime.UtcNow,
                     ThumbnailBytes: null,
                     TrackKey: "");
+                SnapshotUpdated?.Invoke(Latest);
                 return;
             }
 
@@ -195,6 +198,7 @@ public sealed partial class PcMediaSessionHelper : IDisposable
                 SampledAtUtc: DateTime.UtcNow,
                 ThumbnailBytes: _cachedThumbBytes,
                 TrackKey: trackKey);
+            SnapshotUpdated?.Invoke(Latest);
         }
         catch
         {
@@ -227,6 +231,7 @@ public sealed partial class PcMediaSessionHelper : IDisposable
             ? Math.Clamp(targetSeconds, 0, cur.DurationSeconds)
             : Math.Max(0, targetSeconds);
         Latest = cur with { PositionSeconds = clamped, SampledAtUtc = DateTime.UtcNow };
+        SnapshotUpdated?.Invoke(Latest);
         long ticks = (long)(clamped * 10_000_000.0);
 
         _ = Task.Run(() =>

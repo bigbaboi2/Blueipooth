@@ -28,6 +28,8 @@ public sealed class AppSettings
     public AppThemeMode Theme { get; set; } = AppThemeMode.Midnight;
     public WindowCloseBehavior CloseBehavior { get; set; } = WindowCloseBehavior.MinimizeToTray;
     public bool ExpandLogsByDefault { get; set; } = false;
+    public bool StartWithWindows { get; set; } = false;
+    public bool StartMinimizedToTray { get; set; } = true;
 
     public static AppSettings Load()
     {
